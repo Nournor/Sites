@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Opening gifft.me…</title>
+
+  <!--
+    How this works (short):
+    - If this page is opened as a top-level page, it will auto-send an analytics event (if configured)
+      and then redirect automatically to https://gifft.me/.
+    - If this page is embedded inside Google Sites (iframe) we cannot force a cross-origin top navigation
+      in all cases. In that case we show a large button/link with target="_top" (a user gesture) which
+      reliably opens the destination in the full tab. The button click also sends the analytics event.
+    - You must host this page on a public URL (GitHub Pages, Netlify, Vercel, etc.) then embed that URL
+      in Google Sites (Insert → Embed → By URL) or add the page link in your site.
+  -->
+
+  <!-- Optional meta-refresh fallback after a small delay -->
+  <meta http-equiv="refresh" content="3;url=https://gifft.me/">
+
+  <style>
+    :root{ --bg:#f6f7fb; --card:#fff; --accent:#1a73e8; --muted:#6b7280; }
+    html,body{height:100%;margin:0;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:#111}
+    .wrap{min-height:100%;display:flex;align-items:center;justify-content:center;padding:24px}
+    .box{max-width:720px;width:100%;background:var(--card);border-radius:12px;padding:28px;text-align:center;box-shadow:0 6px 22px rgba(12,20,30,0.08)}
+    h1{margin:0 0 12px;font-size:20px}
+    p{margin:0 0 18px;color:var(--muted)}
+    .cta{display:inline-block;padding:12px 20px;border-radius:8px;background:var(--accent);color:#fff;text-decoration:none;font-weight:600}
+    .secondary{display:block;margin-top:12px;color:var(--muted);font-size:13px}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="box" role="main" aria-live="polite">
+      <h1>Opening gifft.me …</h1>
+      <p>If you are not taken there automatically, click the button below to open gifft.me in the full tab.</p>
+
+      <!-- Important: keep target="_top" so when embedded in Google Sites the link opens the full window -->
+      <a id="cta" class="cta" href="https://gifft.me/" target="_top" rel="noopener noreferrer">Go to gifft.me</a>
+
+      <p class="secondary">If you control gifft.me and want more reliable tracking, see notes below.</p>
+    </div>
+  </div>
+
+  <!-- ========= CONFIGURATION =========
+       Replace GA_MEASUREMENT_ID with your GA4 measurement ID (G-XXXXXXX).
+       Optionally, if you want to use Measurement Protocol directly, fill MP_MEASUREMENT_ID
+       and MP_API_SECRET (server-side secret from Google Analytics > Admin > Data Streams > Measurement Protocol API secrets).
+       If you do not have analytics, leave these empty and the page will still redirect / open the link.
+
+       IMPORTANT: For privacy/security do NOT put server-side secrets into a public static page; use Measurement Protocol from a server
+       or rely on the gtag.js approach (client-side) which only needs the measurement id.
+  ================================== -->
+  <script>
+    (function () {
+      const DEST = 'https://gifft.me/';
+      // --- Put your analytics IDs here ---
+      const GA_MEASUREMENT_ID = 'G-XXXXXXX'; // e.g. G-ABCDEFGHIJ (leave as 'G-XXXXXXX' if you don't use GA)
+      const MP_MEASUREMENT_ID = ''; // optional for sending direct MP requests
+      const MP_API_SECRET = '';     // optional and sensitive - prefer server-side if possible
+
+      // Minimal GA4 (gtag) loader if a measurement id is present
+      if (GA_MEASUREMENT_ID && GA_MEASUREMENT_ID !== 'G-XXXXXXX') {
+        // load gtag.js
+        (function(i,s,o,g,r,a,m){i['dataLayer']=i['dataLayer']||[];function gtag(){dataLayer.push(arguments);}
+          i.gtag=gtag;
+          var s1=s.createElement(o), s2=s.getElementsByTagName(o)[0];
+          s1.async=1; s1.src='https://www.googletagmanager.com/gtag/js?id='+GA_MEASUREMENT_ID;
+          s2.parentNode.insertBefore(s1,s2);
+        })(window,document,'script');
+        window.dataLayer = window.dataLayer || [];
+        function gtag(){dataLayer.push(arguments);}
+        window.gtag = window.gtag || gtag;
+        gtag('js', new Date());
+        gtag('config', GA_MEASUREMENT_ID);
+      }
+
+      // helper: send GA4 event via gtag if available
+      function sendGtagEvent(name, params) {
+        if (typeof window.gtag === 'function') {
+          try { window.gtag('event', name, params || {}); } catch (e) { /* ignore */ }
+        }
+      }
+
+      // helper: send Measurement Protocol directly (useful if you created an API secret)
+      function sendMeasurementProtocolEvent(clientId, name, params) {
+        if (!MP_MEASUREMENT_ID || !MP_API_SECRET) return;
+        const url = `https://www.google-analytics.com/mp/collect?measurement_id=${encodeURIComponent(MP_MEASUREMENT_ID)}&api_secret=${encodeURIComponent(MP_API_SECRET)}`;
+        const body = {
+          client_id: clientId,
+          events: [{ name: name, params: params || {} }]
+        };
+        // try sendBeacon first
+        try {
+          if (navigator.sendBeacon) {
+            const blob = new Blob([JSON.stringify(body)], { type: 'application/json' });
+            navigator.sendBeacon(url, blob);
+            return;
+          }
+        } catch (e) {}
+        // fallback to fetch keepalive
+        try {
+          fetch(url, { method: 'POST', keepalive: true, body: JSON.stringify(body), headers: { 'Content-Type':'application/json' } }).catch(()=>{});
+        } catch (e) {}
+      }
+
+      // create a random-ish client id if none available (not ideal but works)
+      function makeClientId() {
+        try {
+          // use crypto if available
+          const r = crypto && crypto.getRandomValues ? crypto.getRandomValues(new Uint32Array(4)) : [Math.floor(Math.random()*1e9)];
+          return Array.from(r).join('.');
+        } catch (e) {
+          return Date.now().toString() + '.' + Math.floor(Math.random()*1e9).toString();
+        }
+      }
+
+      // Send analytic event then navigate. We try to allow a brief time for the analytics packet to be sent.
+      function trackAndNavigate(autoNavigate) {
+        const clientId = makeClientId();
+        const eventName = 'gs_redirect';
+        const params = { destination: DEST, source: 'google_sites_embed' };
+
+        // send via gtag if configured
+        sendGtagEvent(eventName, params);
+
+        // also attempt Measurement Protocol if user provided secret
+        sendMeasurementProtocolEvent(clientId, eventName, params);
+
+        // Then navigate. If in top, navigate immediately after short wait; if inside iframe try to set top
+        function doNav() {
+          try {
+            if (window.top && window.top !== window) {
+              // If we have permission to navigate top window, do that
+              window.top.location.href = DEST;
+            } else {
+              // otherwise navigate current
+              window.location.href = DEST;
+            }
+          } catch (e) {
+            // cross-origin denied — fall back to opening in same window
+            window.location.href = DEST;
+          }
+        }
+
+        if (autoNavigate) {
+          // give analytics ~350ms to be dispatched then move
+          setTimeout(doNav, 350);
+        } else {
+          doNav();
+        }
+      }
+
+      // CTA click handler — user gesture: prefer to let the anchor do navigation (target=_top)
+      // but send analytics on click as well.
+      var cta = document.getElementById('cta');
+      cta.addEventListener('click', function (ev) {
+        try {
+          // send event (gtag + MP) with a short timeout, then allow the browser to follow the link.
+          const clientId = makeClientId();
+          sendGtagEvent('gs_click', { destination: DEST, source: 'google_sites_embed', method: 'click' });
+          sendMeasurementProtocolEvent(clientId, 'gs_click', { destination: DEST, source: 'google_sites_embed', method: 'click' });
+          // no preventDefault: allow anchor to open target=_top. We do not block the link.
+          // The analytics calls use sendBeacon / gtag and should be sent in the background.
+        } catch (e) {
+          // ignore
+        }
+      }, {passive:true});
+
+      // On load: if not embedded (top-level) we auto-track+redirect.
+      try {
+        var isEmbedded = (window.top && window.top !== window);
+      } catch (e) {
+        // if cross-origin access throws, assume embedded
+        var isEmbedded = true;
+      }
+
+      // If not embedded, auto-redirect (we still send analytics first).
+      if (!isEmbedded) {
+        // small delay to allow gtag to load (if configured) before sending
+        setTimeout(function() { trackAndNavigate(true); }, 150);
+      } else {
+        // If embedded, we attempt a best-effort: try to navigate top (may fail) — if it fails the user can click the button.
+        try {
+          // Attempt to navigate top immediately (works in many cases).
+          window.top.location.href = DEST;
+        } catch (e) {
+          // Cannot navigate top — show button (already visible) and wait for user click.
+          // Optionally, you can also auto-navigate current frame (not recommended) so meta-refresh included as fallback.
+        }
+      }
+    })();
+  </script>
+</body>
+</html>
